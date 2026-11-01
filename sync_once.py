@@ -125,42 +125,50 @@ def sync_activities(conn, account_ids: list[str]) -> int:
     return total
 
 
+def missing_account_ids(conn, live_account_ids: set[str]) -> list[str]:
+    """Accounts we hold locally that SnapTrade didn't return this sync."""
+    return [
+        row["id"] for row in conn.execute("SELECT id FROM accounts").fetchall()
+        if row["id"] not in live_account_ids
+    ]
+
+
 def prune_orphaned(conn, live_connection_ids: set[str], live_account_ids: set[str]) -> None:
     """
-    Remove DB rows for connections/accounts that no longer exist on SnapTrade.
-    Snapshots are preserved (they live in separate tables and aren't FK-bound).
+    Remove connections that no longer exist on SnapTrade and no longer own any
+    accounts. Accounts are never deleted here.
+
+    SnapTrade sometimes drops accounts from its listing for a while (2026-11-01:
+    four workplace accounts vanished from a live connection for hours). Deleting
+    them would both lose real holdings and fail anyway: account_value_snapshots
+    and position_snapshots reference accounts(id), so the DELETE raises an FK
+    error and rolls back the whole sync. A missing account keeps its last known
+    positions and goes stale on the dashboard; remove a genuinely closed one
+    deliberately with disconnect.py.
     """
+    missing = missing_account_ids(conn, live_account_ids)
+    if missing:
+        names = [
+            row["name"] or row["id"] for row in conn.execute(
+                f"SELECT id, name FROM accounts WHERE id IN ({','.join('?' * len(missing))})",
+                missing,
+            ).fetchall()
+        ]
+        print(f"  WARNING: {len(missing)} account(s) missing from SnapTrade, "
+              f"keeping last known positions: {', '.join(names)}")
+
     db_conn_ids = {
         row["id"] for row in conn.execute("SELECT id FROM connections").fetchall()
     }
-    orphan_connections = db_conn_ids - live_connection_ids
-
-    db_acct_ids = {
-        row["id"] for row in conn.execute("SELECT id FROM accounts").fetchall()
-    }
-    orphan_accounts = db_acct_ids - live_account_ids
-
-    if not orphan_connections and not orphan_accounts:
-        return
-
-    if orphan_accounts:
-        placeholders = ",".join("?" * len(orphan_accounts))
-        ids = list(orphan_accounts)
-        n_pos = conn.execute(
-            f"DELETE FROM positions WHERE account_id IN ({placeholders})", ids
-        ).rowcount
-        n_acct = conn.execute(
-            f"DELETE FROM accounts WHERE id IN ({placeholders})", ids
-        ).rowcount
-        print(f"  pruned {n_acct} orphaned accounts ({n_pos} positions)")
-
-    if orphan_connections:
-        placeholders = ",".join("?" * len(orphan_connections))
-        n_conn = conn.execute(
-            f"DELETE FROM connections WHERE id IN ({placeholders})",
-            list(orphan_connections),
-        ).rowcount
-        print(f"  pruned {n_conn} orphaned connections")
+    for cid in db_conn_ids - live_connection_ids:
+        owns = conn.execute(
+            "SELECT 1 FROM accounts WHERE connection_id = ? LIMIT 1", (cid,)
+        ).fetchone()
+        if owns:
+            print(f"  connection {cid} missing from SnapTrade but still owns accounts — keeping")
+            continue
+        conn.execute("DELETE FROM connections WHERE id = ?", (cid,))
+        print(f"  pruned orphaned connection {cid}")
 
 
 # SnapTrade's real-time plan forbids manual refresh (403, code 1141) because the
@@ -294,8 +302,13 @@ def run_sync(force: bool = False, snapshot_kind: str | None = None):
         print(f"  refreshing prices for {len(symbols)} symbol(s) via yfinance...")
         refresh_prices(conn, symbols)
 
-        # Pass 2: recompute account totals (uses external prices) + snapshot
-        for acct_id in acct_ids:
+        # Pass 2: recompute account totals (uses external prices) + snapshot.
+        # Accounts SnapTrade temporarily stopped listing still hold their last
+        # known positions (repriced above), so carry them forward too — dropping
+        # them would put a false dip in the equity curve and the TWR/risk stats.
+        # Skipped when the listing came back empty (likely an API failure).
+        carried = missing_account_ids(conn, live_account_ids) if should_prune else []
+        for acct_id in acct_ids + carried:
             recompute_account_total(conn, acct_id)
             insert_account_value_snapshot(conn, acct_id, snapshot_at)
 
