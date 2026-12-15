@@ -18,6 +18,8 @@ COPY app/ ./app/
 # Data dir is a mounted volume; sqlite db lives here
 RUN mkdir -p /data
 ENV DATABASE_PATH=/data/portfolio.db
+# Flush print() output immediately so it shows in `docker logs` in order.
+ENV PYTHONUNBUFFERED=1
 
 # Run as a non-root user (defense in depth). appuser owns /app and /data.
 # NOTE: if the host ./data bind was created by a previous root container, it's

@@ -500,7 +500,7 @@ def refresh_prices(conn, symbols: list[str]):
                       f"skipping {len(symbols) - i} remaining symbol(s)")
                 break
             try:
-                future = executor.submit(_fetch_fast_info, symbol)
+                future = executor.submit(_fetch_fast_info, _PRICE_ALIASES.get(symbol, symbol))
                 price, prev_close = future.result(timeout=PRICE_FETCH_TIMEOUT_S)
                 consecutive_failures = 0
             except FuturesTimeoutError:
@@ -845,6 +845,22 @@ _CASH_EQUIVALENT_SYMBOLS = {
     "SCHFDX0", "VMRXX", "FNSXX",
 }
 
+# Broker symbols Yahoo prices under another ticker: renames, bankruptcy
+# suffixes and crypto pairs. Used for live prices (refresh_prices) and for
+# reconstruction history; positions and holdings keep the broker symbol.
+# Add an entry only when the alias is the SAME security with continuous history
+# back through the old name; checked against Yahoo 2026-12. Crypto tickers that
+# collide with Yahoo stock tickers (LTC = LTC Properties, BTC, ETH) are aliased
+# only once confirmed as crypto holdings: the alias applies to every account.
+_PRICE_ALIASES = {
+    "SQ": "XYZ",          # Block renamed its ticker 2025-01
+    "SGMO": "SGMOQ",      # Sangamo, bankruptcy Q suffix
+    "FRC": "FRCB",        # First Republic, post-failure OTC ticker
+    "AOBC": "SWBI",       # American Outdoor Brands renamed Smith & Wesson 2020
+    "DOGE": "DOGE-USD",   # Robinhood crypto
+    "LTC": "LTC-USD",     # Robinhood crypto (Litecoin), not LTC Properties
+}
+
 
 def upsert_activity(conn, a: dict, account_id: str | None = None) -> None:
     """
@@ -967,20 +983,24 @@ def reconstruct_account_history(conn, account_id: str, end_date: str | None = No
     closes: dict[str, dict] = {}
     splits: dict[str, list] = {}
     unpriceable: list[str] = []
+    aliased: dict[str, str] = {}
     for sym in symbols:
         if sym in _CASH_EQUIVALENT_SYMBOLS:
             continue  # priced at $1.00 in price_on; no history fetch needed
-        c, sp = _load_symbol_prices(sym, start_date)
+        ticker = _PRICE_ALIASES.get(sym, sym)
+        c, sp = _load_symbol_prices(ticker, start_date)
         if not c:
             unpriceable.append(sym)
             continue
+        if ticker != sym:
+            aliased[sym] = ticker
         closes[sym] = c
         splits[sym] = sp
-        for d, px in c.items():
+        for d, px in c.items():  # stored under the ticker actually fetched
             conn.execute(
                 "INSERT INTO price_history (symbol, date, close) VALUES (?, ?, ?) "
                 "ON CONFLICT(symbol, date) DO UPDATE SET close = excluded.close",
-                (sym, d, px),
+                (ticker, d, px),
             )
 
     def split_factor(sym: str, d: str) -> float:
@@ -1036,8 +1056,13 @@ def reconstruct_account_history(conn, account_id: str, end_date: str | None = No
     )
 
     # Forward replay across trading days, valuing holdings each day.
+    # Step on stock trading days only. Crypto pairs trade 24/7; their weekend and
+    # holiday dates would give this account rows that other accounts lack, and the
+    # aggregate curve (summed per day over accounts present) would dip on them.
+    # Crypto is still valued on these days (price_on carries the latest close).
+    day_syms = [s for s in closes if not _PRICE_ALIASES.get(s, s).endswith("-USD")] or list(closes)
     all_dates = sorted({
-        d for sym in closes for d in closes[sym] if start_date <= d <= end_date
+        d for sym in day_syms for d in closes[sym] if start_date <= d <= end_date
     })
     holdings: dict[str, float] = dict(opening)  # seed with pre-window holdings
     cash = current_cash - sum((a["amount"] or 0.0) for a in acts)  # cash before first activity
@@ -1078,6 +1103,7 @@ def reconstruct_account_history(conn, account_id: str, end_date: str | None = No
         "days_written": len(all_dates),
         "activities": n,
         "unpriceable_symbols": unpriceable,
+        "aliased_symbols": aliased,  # broker symbol -> Yahoo ticker priced from
         "skipped_option_ma": sum(1 for a in acts if a["type"] in _OPTION_MA_TYPES),
         # Pre-window holdings assumed held from start_date (transfers / old lots):
         "seeded_opening": {s: round(v, 4) for s, v in opening.items()},
