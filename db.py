@@ -500,7 +500,7 @@ def refresh_prices(conn, symbols: list[str]):
                       f"skipping {len(symbols) - i} remaining symbol(s)")
                 break
             try:
-                future = executor.submit(_fetch_fast_info, symbol)
+                future = executor.submit(_fetch_fast_info, _PRICE_ALIASES.get(symbol, symbol))
                 price, prev_close = future.result(timeout=PRICE_FETCH_TIMEOUT_S)
                 consecutive_failures = 0
             except FuturesTimeoutError:
@@ -845,18 +845,20 @@ _CASH_EQUIVALENT_SYMBOLS = {
     "SCHFDX0", "VMRXX", "FNSXX",
 }
 
-# Broker symbols whose price history Yahoo only keeps under another ticker:
-# renames, bankruptcy suffixes and crypto pairs. Reconstruction prices the
-# broker symbol from the alias's history (holdings keep the broker symbol).
+# Broker symbols Yahoo prices under another ticker: renames, bankruptcy
+# suffixes and crypto pairs. Used for live prices (refresh_prices) and for
+# reconstruction history; positions and holdings keep the broker symbol.
 # Add an entry only when the alias is the SAME security with continuous history
-# back through the old name; checked against Yahoo 2026-12. Bare LTC/BTC/ETH are
-# NOT aliased: Yahoo has stocks with those tickers, so crypto vs stock is ambiguous.
+# back through the old name; checked against Yahoo 2026-12. Crypto tickers that
+# collide with Yahoo stock tickers (LTC = LTC Properties, BTC, ETH) are aliased
+# only once confirmed as crypto holdings: the alias applies to every account.
 _PRICE_ALIASES = {
     "SQ": "XYZ",          # Block renamed its ticker 2025-01
     "SGMO": "SGMOQ",      # Sangamo, bankruptcy Q suffix
     "FRC": "FRCB",        # First Republic, post-failure OTC ticker
     "AOBC": "SWBI",       # American Outdoor Brands renamed Smith & Wesson 2020
     "DOGE": "DOGE-USD",   # Robinhood crypto
+    "LTC": "LTC-USD",     # Robinhood crypto (Litecoin), not LTC Properties
 }
 
 
