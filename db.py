@@ -151,7 +151,8 @@ CREATE TABLE IF NOT EXISTS activities (
 CREATE INDEX IF NOT EXISTS idx_activities_acct_date
     ON activities(account_id, trade_date);
 
--- Daily close history used by reconstruction (raw closes, not dividend-adjusted).
+-- Daily close history used by reconstruction: Yahoo Close with auto_adjust=False,
+-- i.e. split-adjusted to today's share terms but NOT dividend-adjusted.
 CREATE TABLE IF NOT EXISTS price_history (
     symbol  TEXT NOT NULL,
     date    TEXT NOT NULL,               -- YYYY-MM-DD
@@ -885,8 +886,10 @@ def upsert_activity(conn, a: dict, account_id: str | None = None) -> None:
 def _load_symbol_prices(symbol: str, start: str, retries: int = 2):
     """
     Return (closes, splits) for a symbol from Yahoo Finance:
-      closes: {date 'YYYY-MM-DD' -> raw close}   (NOT dividend-adjusted)
-      splits: [(date, ratio), ...]
+      closes: {date 'YYYY-MM-DD' -> close}   split-adjusted (today's share
+               terms; Yahoo applies splits even with auto_adjust=False) but
+               NOT dividend-adjusted
+      splits: [(date, ratio), ...]   used only to restate trade-time units
     ({}, []) on failure / no data.
     """
     hist = splits = None
@@ -998,8 +1001,10 @@ def reconstruct_account_history(conn, account_id: str, end_date: str | None = No
         i = bisect.bisect_right(ds, d) - 1
         if i < 0:
             return None
-        ref = ds[i]
-        return closes[sym][ref] / split_factor(sym, ref)
+        # Yahoo's Close is already split-adjusted (today's share terms), which
+        # matches adj_units below. Dividing by split_factor here again would
+        # value pre-split days at 1/ratio and put a false step at each split.
+        return closes[sym][ds[i]]
 
     # Express each trade's units in today's split-adjusted terms.
     for a in acts:
