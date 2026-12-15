@@ -2,7 +2,7 @@
 
 Aggregates brokerage accounts and positions via [SnapTrade](https://snaptrade.com/) into a local SQLite database, served through a FastAPI dashboard.
 
-**[Live demo →](https://portfolio-aggregator-demo.fly.dev/)** A made-up model portfolio priced with real Yahoo Finance data. No login needed; see [Hosted demo](#hosted-demo).
+**[Live demo →](https://alexbstl.github.io/aggregator/)** A made-up model portfolio priced with real Yahoo Finance data. No login needed; see [Hosted demo](#hosted-demo).
 
 ## Features
 
