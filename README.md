@@ -63,9 +63,9 @@ The container includes a health check at `/health` (30s interval, stays unauthen
 
 ### Portainer
 
-The container will appear in Portainer automatically if Portainer is monitoring the Docker socket. For full lifecycle management through Portainer, add it as a Stack (Stacks → Add Stack) and point to the `docker-compose.yml`.
+The container will appear in Portainer automatically if Portainer is monitoring the Docker socket. For full lifecycle management through Portainer, add it as a Stack (Stacks → Add Stack) using the contents of `docker-compose.yml`, with one change: Portainer stacks can't build from a local source tree, so replace `build: .` with `image: portfolio-aggregator:latest` (the image you build yourself on the host, below).
 
-To deploy a code change: pull on the server, build the image **on the same host Portainer manages**, then redeploy the stack with **"Re-pull image" left OFF**. The stack uses `image: portfolio-aggregator:latest`, which exists only on this host, so a re-pull tries a registry and fails. The redeploy recreates the container on the freshly built local image:
+To deploy a code change: pull on the server, build the image **on the same host Portainer manages**, then redeploy the stack with **"Re-pull image" left OFF**. `portfolio-aggregator:latest` exists only on this host, so a re-pull looks for it in a registry and fails. The redeploy recreates the container on the freshly built local image:
 
 ```bash
 cd /opt/portfolio/source && git pull
