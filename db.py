@@ -12,7 +12,14 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import os
+import warnings
 import yfinance as yf
+
+# yfinance 1.3 calls pandas methods with inplace=True, which pandas >= 3.1 flags
+# with a Pandas4Warning (a DeprecationWarning) on every Yahoo fetch. It floods
+# docker logs and buries real output. Silence it only when raised from inside
+# yfinance; deprecations from our own code still show.
+warnings.filterwarnings("ignore", category=DeprecationWarning, module=r"yfinance(\.|$)")
 
 import analytics
 
