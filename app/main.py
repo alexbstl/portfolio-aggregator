@@ -30,9 +30,21 @@ from db import (
     add_benchmark,
     remove_benchmark,
 )
-from sync_once import run_sync
-
 load_dotenv()
+
+# DEMO_MODE: public demo with no broker connection and no login. The data is a
+# made-up model portfolio priced with real Yahoo history (see seed_demo.py);
+# the scheduler rebuilds it daily and refreshes live quotes in between.
+DEMO_MODE = os.environ.get("DEMO_MODE", "false").lower() == "true"
+DEMO_MAX_BENCHMARKS = 6       # visitors can add benchmarks; reset nightly
+DEMO_SYNC_COOLDOWN_S = 60     # "Sync now" hits Yahoo; don't let visitors spam it
+if DEMO_MODE:
+    # sync_once builds a SnapTrade client at import time, which needs real
+    # credentials, so the demo never imports it.
+    from seed_demo import demo_sync as run_sync
+    print("DEMO_MODE=true: serving demo data, no auth, no SnapTrade")
+else:
+    from sync_once import run_sync
 
 SYNC_INTERVAL_MINUTES = int(os.environ.get("SYNC_INTERVAL_MINUTES", "15"))
 
@@ -60,7 +72,7 @@ _OPEN_PATHS = {"/health", "/login"}
 
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        if AUTH_DISABLED or request.url.path in _OPEN_PATHS:
+        if AUTH_DISABLED or DEMO_MODE or request.url.path in _OPEN_PATHS:
             return await call_next(request)
         if not APP_TOKEN:
             # Fail closed: a missing token must not silently run wide open.
@@ -156,16 +168,21 @@ async def lifespan(app: FastAPI):
         id="sync",
         max_instances=1,
         coalesce=True,
+        # A demo host may suspend when idle; on wake, run the missed sync
+        # (which also does the daily rebuild) instead of skipping it.
+        misfire_grace_time=None if DEMO_MODE else 1,
     )
-    # 9:29 ET weekday snapshot for day-change reference prices
-    scheduler.add_job(
-        _pre_open_sync,
-        CronTrigger(hour=9, minute=29, day_of_week="mon-fri",
-                    timezone="America/New_York"),
-        id="pre_open_snapshot",
-        max_instances=1,
-        coalesce=True,
-    )
+    # 9:29 ET weekday snapshot for day-change reference prices. The demo gets
+    # previous closes from Yahoo and refreshes benchmarks in its daily rebuild.
+    if not DEMO_MODE:
+        scheduler.add_job(
+            _pre_open_sync,
+            CronTrigger(hour=9, minute=29, day_of_week="mon-fri",
+                        timezone="America/New_York"),
+            id="pre_open_snapshot",
+            max_instances=1,
+            coalesce=True,
+        )
     scheduler.start()
     yield
     scheduler.shutdown()
@@ -383,6 +400,11 @@ def api_benchmarks_add(payload: dict):
     symbol = (payload.get("symbol") or "").strip().upper()
     if not symbol:
         return {"error": "symbol required"}
+    if DEMO_MODE:
+        with db() as conn:
+            if len(list_benchmarks(conn)) >= DEMO_MAX_BENCHMARKS:
+                return {"error": f"demo is limited to {DEMO_MAX_BENCHMARKS} "
+                                 "benchmarks; remove one first"}
     try:
         with db() as conn:
             ok = add_benchmark(conn, symbol)
@@ -417,6 +439,13 @@ def api_sync():
     with _sync_state_lock:
         if _sync_state["running"]:
             return {"status": "already_running"}
+        finished = _sync_state["finished_at"]
+    if DEMO_MODE and finished:
+        age = (datetime.now(timezone.utc)
+               - datetime.fromisoformat(finished)).total_seconds()
+        if age < DEMO_SYNC_COOLDOWN_S:
+            # Quotes were refreshed moments ago; the UI just reloads.
+            return {"status": "recently_synced"}
 
     def _run():
         try:
@@ -571,6 +600,7 @@ def _render_dashboard(request: Request, paper: bool):
             "day_change_pct": day_change_pct,
             "is_paper_view": paper,
             "last_sync": last_sync["ts"],
+            "demo_mode": DEMO_MODE,
         },
     )
 

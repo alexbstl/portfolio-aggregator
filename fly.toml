@@ -1,0 +1,37 @@
+# Public demo on Fly.io (DEMO_MODE): no SnapTrade, no login, demo data only.
+# See "Hosted demo" in README.md. Your real deployment does not use this file.
+
+app = "portfolio-aggregator-demo"   # must be globally unique on Fly; rename if taken
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  DEMO_MODE = "true"
+  # No volume on purpose: the demo DB lives in the container (/data is owned
+  # by the app user in the image) and is rebuilt from Yahoo on boot (~30s) and
+  # daily. A Fly volume would mount root-owned and the non-root user couldn't
+  # write it.
+  DATABASE_PATH = "/data/demo.db"
+  SYNC_INTERVAL_MINUTES = "15"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  # Suspend when idle (memory, and the DB in it, survive), resume in well
+  # under a second on the next visit. The missed sync runs on wake.
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "30s"
+    method = "GET"
+    path = "/health"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

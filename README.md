@@ -75,6 +75,43 @@ docker build -t portfolio-aggregator:latest .
 
 The SQLite DB lives on the mounted volume and survives rebuilds — see the [runbook](#full-cleanup--backfill-runbook-server--docker) for backfill/cleanup after deploying.
 
+## Hosted demo
+
+`DEMO_MODE=true` runs a public, read-mostly copy with **no SnapTrade connection
+and no login**. The accounts and share counts are a made-up model portfolio
+(a core-and-satellite taxable account, a Roth IRA, and a monthly momentum
+strategy with a short SPY hedge on the paper side). Everything priced is real:
+each trade fills at that day's actual Yahoo close, dividends are the real
+payouts, and the two-year equity curve is produced by the app's own backfill
+engine (`reconstruct_account_history`) replaying the trade log. See
+[`seed_demo.py`](seed_demo.py).
+
+In demo mode the scheduler rebuilds the data once a day (so the window always
+ends today, and benchmarks visitors added are reset) and refreshes live quotes
+every 15 minutes. "Sync now" pulls live quotes with a 60s cooldown, and
+visitors can add up to 6 benchmarks.
+
+Run it locally (use a separate DB file; the seed refuses to touch a database
+that holds real accounts):
+
+```bash
+DEMO_MODE=true DATABASE_PATH=./data/demo.db uvicorn app.main:app --port 8001
+```
+
+The first startup seeds the database from Yahoo (~30s).
+
+### Deploy to Fly.io
+
+[`fly.toml`](fly.toml) is set up for the demo: one small machine that
+suspends when idle and resumes on the next request, no volume (the demo
+rebuilds itself on boot).
+
+```bash
+fly auth login
+fly launch --copy-config --no-deploy   # accept fly.toml; rename the app if taken
+fly deploy --ha=false                   # one machine: each machine seeds its own DB
+```
+
 ## Security
 
 Designed for a single-user homelab (container bound to `127.0.0.1`, fronted by Caddy/Tailscale). Hardening in place:
@@ -183,6 +220,8 @@ analytics.py         # All risk/performance computations (returns, TWR, VaR/ES, 
 sync_once.py         # SnapTrade sync logic + activities ingest
 backfill_history.py  # Reconstruct pre-app equity history from transactions
 clean_snapshots.py   # Remove cash-only artifact snapshots (dry-run by default)
+seed_demo.py         # DEMO_MODE data: model portfolio priced with real Yahoo history
+fly.toml             # Fly.io config for the public demo
 deploy.sh            # Build and run via docker compose
 register.py          # One-time: register SnapTrade user
 connect.py           # One-time: generate broker connection link
