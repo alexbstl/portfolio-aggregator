@@ -56,6 +56,9 @@ def main():
         print(f"  {name}")
         print(f"    {report['start_date']} -> {report['end_date']}  "
               f"({report['days_written']} days, {report['activities']} activities)")
+        if report.get("aliased_symbols"):
+            print("    priced via alias: " + ", ".join(
+                f"{s}->{t}" for s, t in sorted(report["aliased_symbols"].items())))
         if report["unpriceable_symbols"]:
             print(f"    unpriceable (no value contribution): "
                   f"{', '.join(report['unpriceable_symbols'])}")
