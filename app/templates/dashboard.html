@@ -55,6 +55,16 @@
     </style>
 </head>
 <body>
+    {% if demo_mode %}
+    <div style="background: #eef4fb; border: 1px solid #c9dcf0; color: #1f3a5a;
+        border-radius: 4px; padding: 0.6rem 0.85rem; font-size: 0.85rem; margin-bottom: 1rem;">
+        <strong>Live demo.</strong> The accounts and share counts are a made-up model
+        portfolio. Every price, dividend and benchmark is real Yahoo Finance data, and the
+        history is rebuilt from the trade log by the app's own backfill engine.
+        "Sync now" pulls live quotes. Resets daily.
+        <a href="https://github.com/alexbstl/portfolio-aggregator">Source on GitHub</a>
+    </div>
+    {% endif %}
     <nav style="margin-bottom: 1rem;">
         <a href="/" style="margin-right: 1rem; {% if not is_paper_view %}font-weight: 600;{% endif %}">Real</a>
         <a href="/paper" style="{% if is_paper_view %}font-weight: 600;{% endif %}">Paper</a>
